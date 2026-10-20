@@ -84,7 +84,7 @@ async function markProfile(user) {
     }
     // Central user info, under the post count.
     if (NEW_LAYOUT) {
-        const username_header = await domExist("div[style^='--creator'] h1")
+        const username_header = await domExist("[class^=CreatorHeader][class$=nameRow]")
         username_header.after(container)
     }
     else {

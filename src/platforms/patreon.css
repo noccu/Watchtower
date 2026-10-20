@@ -39,4 +39,5 @@ div[style^='--creator'] > #profile-msg-container {
     white-space: pre-wrap;
     background-color: var(--default-mark-color);
     font-family: system-ui;
+    flex-grow: 1;
 }
