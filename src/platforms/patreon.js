@@ -124,7 +124,11 @@ async function markProfile(user) {
     }
     // Central user info, under the post count.
     if (NEW_LAYOUT) {
-        const username_header = await domExist("[class^=CreatorHeader][class$=nameRow]")
+        const username_header = await domExist("[data-tag=creator-header] [class$=nameRow]")
+        let gridAreas = getComputedStyle(username_header.parentElement).gridTemplateAreas
+        username_header.parentElement.style.gridTemplateAreas = gridAreas.replace(
+            /"(name) ([^"]+)"/, '"$1 $2" "wt-marker $2"'
+        )
         username_header.after(container)
     }
     else {

@@ -23,6 +23,7 @@
     flex-wrap: wrap;
     justify-content: center;
     gap: 0.35em;
+    grid-area: wt-marker;
 }
 
 /* New layout */
