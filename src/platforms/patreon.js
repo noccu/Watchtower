@@ -36,26 +36,66 @@ async function parseLocation() {
     }
 }
 
-/** Process profile pages */
+/**
+ * Process profile pages
+ * @param {string} username
+ * */
 async function processProfile(username) {
     var userId, campaignId
-    if (NEW_LAYOUT) {
-        for (let a of document.body.querySelectorAll("script")) {
-            if (!a.textContent.startsWith("self.__next_f.push([1")) continue
-            a = a.textContent.replaceAll("\\", "")
-            const m = a.match(/{"campaign":{"data":{"id":"(\d+)".+api\/user\/(\d+)/)
-            if (!m) continue
-            campaignId = m[1]
-            userId = m[2]
-            break
+
+    // Attempt 1: Find from page data.
+    const data =
+        NEW_LAYOUT ?
+            document.body.querySelector("#structured-data") :
+            document.head.querySelector("script[type='application/ld+json']")
+    if (data) {
+        const parsed = JSON.parse(data.textContent)
+        // Safety check
+        if (parsed.mainEntity.alternateName.toLowerCase() != username.toLocaleLowerCase()) {
+            console.warn("Found data does not match user.")
+            return
+        }
+        const rePat = /(campaign|user)\/(\d+)\//
+        const keyList = [parsed.primaryImageOfPage.contentUrl, parsed.mainEntity.image.contentUrl]
+        const idData = keyList.reduce((o, x) => {
+            const [_, k, v] = x.match(rePat)
+            o[k] = v
+            return o
+        }, {})
+        campaignId = idData.campaign
+        userId = idData.user
+    }
+    // Attempt 2: Use API.
+    // Should error if 404 or deprecated.
+    try {
+        if (campaignId && !userId) {
+            const campaignInfo = await fetch(`https://www.patreon.com/api/campaigns/${campaignId}`).then(d => d.json())
+            userId = campaignInfo.data.relationships.creator.data.id
+        }
+        else if (userId && !campaignId) {
+            const userInfo = await fetch(`https://www.patreon.com/api/user/${userId}`).then(d => d.json())
+            campaignId = userInfo.data.relationships.campaign.data.id
         }
     }
-    else {
-        const campaignInfo = JSON.parse(document.head.querySelector("script[type='application/ld+json']").textContent)
-        campaignId = campaignInfo.mainEntity.image.contentUrl.match(/campaign\/(\d+)\//)[1]
-        const userInfo = await fetch(`https://www.patreon.com/api/campaigns/${campaignId}`).then(d=>d.json())
-        userId = userInfo.data.relationships.creator.data.id
+    // Attempt 3: Try other page data (inconsistent, deep search).
+    catch {
+        if (campaignId && !userId) {
+            for (let s of document.body.querySelectorAll("script[nonce]")) {
+                if (!s.textContent.slice(20, 60).includes("FirstSectionProvider")) continue
+                const m = s.textContent.match(/\\"user\\":{\\"id\\":\\"(\d+)\\"/)
+                if (!m) continue
+                userId = m[1]
+                break
+            }
+        }
     }
+    // Give up
+    if (!campaignId || !userId) {
+        console.warn(`Couldn't find all IDs. Found user ${userId}, campaign ${campaignId}`)
+        return
+    }
+
+
     /** @type {User} */
     const user = {
         id: userId,
