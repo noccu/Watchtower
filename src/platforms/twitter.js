@@ -1,5 +1,7 @@
-const PATTERN = new RegExp("/(HomeTimeline|UserByScreenName|UserTweets|CommunitiesRankedTimeline|CommunityTweetsTimeline|TweetDetail|BlockedAccountsAll|SearchTimeline|membersSliceTimeline_Query)(?:\\?|$)")
+const PATTERN = new RegExp("/(HomeTimeline|UserOriginalsTimeline|UserByScreenName|UserTweets|CommunitiesRankedTimeline|CommunityTweetsTimeline|TweetDetail|BlockedAccountsAll|SearchTimeline|membersSliceTimeline_Query)(?:\\?|$)")
 const PLATFORM = "twitter"
+
+var IS_NEW_APP = false
 
 // Markers
 const LABEL = document.createElement("span")
@@ -27,7 +29,7 @@ class UserPromise {
     /** @returns {Promise<User>} */
     get() {
         if (this.promise) return this.promise
-        let {promise, resolve} = Promise.withResolvers()
+        let { promise, resolve } = Promise.withResolvers()
         promise.resolve = resolve
         this.promise = promise
         return promise
@@ -40,67 +42,109 @@ async function parseResponse(ev) {
     if (!m) return
 
     let reqType = m[1]
-    let resp = JSON.parse(ev.detail.data)
     console.debug(`Parsing response for: ${reqType}`)
+    let resp = isObj(ev.detail.data) ? ev.detail.data : JSON.wt_parse(ev.detail.data)
     if (isObjEmpty(resp.data)) return
     //? Set a global state?
-    switch (reqType) {
-        case "UserByScreenName":
-            const userResult = resp.data.user.result
-            mapUser(userResult)
-            console.debug("New map:", USER_MAP)
-            if (userResult.relationship_perspectives.blocking ||userResult.privacy.protected) {
-                processProfile()
-            }
-            break
-        case "UserTweets":
-            // Yes there can be double timeline
-            const userRes = resp.data.user.result.timeline_v2 || resp.data.user.result.timeline
-            handleInstructions(userRes.timeline.instructions)
-            break
-        case "CommunityTweetsTimeline":
-            handleInstructions(resp.data.communityResults.result.ranked_community_timeline.timeline.instructions)
-            break
-        case "CommunitiesRankedTimeline":
-            handleInstructions(resp.data.viewer.ranked_communities_timeline.timeline.instructions)
-            break
-        case "TweetDetail":
-            handleInstructions(resp.data.threaded_conversation_with_injections_v2.instructions)
-            break
-        case "HomeTimeline":
-            handleInstructions(resp.data.home.home_timeline_urt.instructions)
-            break
-        case "BlockedAccountsAll":
-            handleInstructions(resp.data.viewer.timeline.timeline.instructions)
-            break
-        case "SearchTimeline":
-            handleInstructions(resp.data.search_by_raw_query.search_timeline.timeline.instructions)
-            break
-        case "membersSliceTimeline_Query":
-            handleCommunitySlice(resp.data.communityResults.result.members_slice.items_results)
-            break
+    try {
+        switch (reqType) {
+            case "UserByScreenName":
+                const userRoot = resp.data.user || resp.data.user_result_by_screen_name
+                const userResult = userRoot.result
+                mapUser(userResult)
+                console.debug("New map:", USER_MAP)
+                if (userResult.relationship_perspectives?.blocking || userResult.privacy?.protected) {
+                    processProfile()
+                }
+                break
+            case "UserTweets":
+                // Yes there can be double timeline
+                const userRes = resp.data.user.result.timeline_v2 || resp.data.user.result.timeline
+                handleInstructions(userRes.timeline.instructions)
+                break
+            case "CommunityTweetsTimeline":
+                handleInstructions(resp.data.communityResults.result.ranked_community_timeline.timeline.instructions)
+                break
+            case "CommunitiesRankedTimeline":
+                handleInstructions(resp.data.viewer.ranked_communities_timeline.timeline.instructions)
+                break
+            case "TweetDetail":
+                handleInstructions(resp.data.threaded_conversation_with_injections_v2.instructions)
+                break
+            case "HomeTimeline":
+                const homeRoot = resp.data.home || resp.data.home_timeline
+                handleInstructions(homeRoot.home_timeline_urt.instructions)
+                break
+            case "UserOriginalsTimeline":
+                handleInstructions(resp.data.user_result_by_screen_name.result.profile_user_originals_timeline.timeline.instructions)
+                break
+            case "BlockedAccountsAll":
+                handleInstructions(resp.data.viewer.timeline.timeline.instructions)
+                break
+            case "SearchTimeline":
+                handleInstructions(resp.data.search_by_raw_query.search_timeline.timeline.instructions)
+                break
+            case "membersSliceTimeline_Query":
+                handleCommunitySlice(resp.data.communityResults.result.members_slice.items_results)
+                break
+        }
     }
-    // console.debug(`Response Body: ${resp}`)
+    catch {
+        console.error(`Couldn't parse ${reqType}`, resp)
+    }
+}
+
+/** @param {CustomEvent} ev */
+async function parseJson(ev) {
+    /** @type {object} */
+    const data = ev.detail?.data
+    if (!data) return
+    console.debug(data)
+
+    try {
+        if (data.user_result_by_screen_name) {
+            const userResult = data.user_result_by_screen_name.result
+            if (userResult.profile_user_originals_timeline) {
+                handleInstructions(userResult.profile_user_originals_timeline.timeline.instructions)
+            }
+            else {
+                mapUser(userResult)
+                console.debug("New map:", USER_MAP)
+                if (userResult.relationship_perspectives?.blocking || userResult.privacy?.protected) {
+                    processProfile()
+                }
+            }
+        }
+        else if (data.home || data.home_timeline) {
+            const homeRoot = data.home || data.home_timeline
+            handleInstructions(homeRoot.home_timeline_urt.instructions)
+        }
+    }
+    catch {
+        console.error("Couldn't parse JSON object", data)
+    }
 }
 
 /** Process API instructions to map Username -> ID */
 function handleInstructions(instructions) {
-    for (let inst of instructions) {
-        if (inst.type == "TimelinePinEntry") {
+    for (const inst of instructions) {
+        const typeName = inst.type || inst.__typename
+        if (typeName == "TimelinePinEntry") {
             handleItem(inst.entry.content)
-            continue
         }
-        if (inst.type != "TimelineAddEntries") continue
-        for (let entry of inst.entries) {
-            let content = entry.content
-            // Most things
-            if (content.entryType.endsWith("Item")) {
-                handleItem(content)
-            }
-            // TweetDetail (/status/)
-            else if (content.entryType.endsWith("Module")) {
-                for (let moduleEntry of content.items) {
-                    handleItem(moduleEntry.item)
+        else if (typeName == "TimelineAddEntries") {
+            for (const entry of inst.entries) {
+                const content = entry.content
+                // Most things
+                const entryType = content.entryType || content.__typename
+                if (entryType.endsWith("Item")) {
+                    handleItem(content)
+                }
+                // TweetDetail (/status/)
+                else if (entryType.endsWith("Module")) {
+                    for (const moduleEntry of content.items) {
+                        handleItem(moduleEntry.item)
+                    }
                 }
             }
         }
@@ -109,17 +153,19 @@ function handleInstructions(instructions) {
 }
 
 function handleItem(item) {
-    switch (item.itemContent?.itemType) {
+    const content = item.itemContent || item.content
+    const typeName = content?.itemType || content?.__typename
+    switch (typeName) {
         case "TimelineTweet":
-            mapFromTweetData(item.itemContent.tweet_results.result)
+            mapFromTweetData(content.tweet_results.result)
             break
         case "TimelineUser":
-            mapUser(item.itemContent.user_results.result)
+            mapUser(content.user_results.result)
             break
     }
 }
 
-function handleCommunitySlice(memberList){
+function handleCommunitySlice(memberList) {
     for (let member of memberList) {
         mapUser(member.result)
     }
@@ -128,7 +174,7 @@ function handleCommunitySlice(memberList){
 /** Builds map from API user data obj.
  * @returns {User}
 */
-function mapUser(userData){
+function mapUser(userData) {
     let name = userData.core.screen_name || userData.legacy.screen_name
     let curUser = USER_MAP[name]
     // Already mapped
@@ -146,13 +192,13 @@ function mapUser(userData){
 }
 
 /** Map relevant users from API tweet data. */
-function mapFromTweetData(data){
+function mapFromTweetData(data) {
     if (!data) return
     // Oh very fun, twitter. APIs should be consistent!
     data = data.tweet || data
     // let tweetId = data.rest_id
     mapUser(data.core.user_results.result)
-    let secondaryTweetData = data.legacy.retweeted_status_result || data.quoted_status_result
+    let secondaryTweetData = data.legacy.retweeted_status_result || data.quoted_status_result || data.quoted_tweet_results || data.nested_quoted_tweet_results
     if (secondaryTweetData?.result) {
         mapFromTweetData(secondaryTweetData.result)
     }
@@ -171,7 +217,11 @@ function mapFromTweetData(data){
 function checkChanges(recordList, _obs) {
     for (let record of recordList) {
         // Tweets container, every tweet load.
-        if (record.target.childNodes[0]?.dataset?.testid?.startsWith("cell")) {
+        if (
+            IS_NEW_APP ?
+                record.target.childNodes[0]?.tagName == "LI"
+                : record.target.childNodes[0]?.dataset?.testid?.startsWith("cell")
+        ) {
             processProfile() // Profile is always accompanied by tweets
             processTweets()
             return
@@ -181,8 +231,9 @@ function checkChanges(recordList, _obs) {
 
 /** Utility function to deal with special cases. */
 async function processProfile() {
-    let nameEle = document.querySelector("[data-testid='UserName']")
-    let user = await findUserFromNameContainer(nameEle)
+    const profileNameSel = IS_NEW_APP ? ".\\@container[class*=profile-avatar]" : "[data-testid='UserName']"
+    const nameEle = document.querySelector(profileNameSel)
+    const user = await findUserFromNameContainer(nameEle)
     if (!user || user.name == nameEle.lastUser) return
     nameEle.lastUser = user.name
     checkUser(user).then(data => markProfile(data))
@@ -191,11 +242,12 @@ async function processProfile() {
 /** Finds usernames in tweets and sends unprocessed ones for marking. */
 async function processTweets() {
     //? Maybe try to link the tweet's rest_id from API?
-    for (let element of document.querySelectorAll("[data-testid='User-Name']")) {
-        if (element.wtChecked) continue
-        element.wtChecked = true
-        var user = await findUserFromNameContainer(element)
-        checkUser(user).then(data => markTweet(element, data))
+    const userElementsSel = IS_NEW_APP ? "[id^='urt:'] > ul > li .\\@container\\/post-actions" : "[data-testid='User-Name']"
+    for (let userEle of document.querySelectorAll(userElementsSel)) {
+        if (userEle.wtChecked) continue
+        userEle.wtChecked = true
+        var user = await findUserFromNameContainer(userEle)
+        checkUser(user).then(data => markTweet(userEle, data))
     }
 }
 
@@ -212,7 +264,12 @@ function markProfile(user) {
         msgCopy.style.backgroundColor = list.meta.color
         container.append(msgCopy)
     }
-    document.querySelector("[data-testid='UserName']").after(container)
+    if (IS_NEW_APP) {
+        document.querySelector(".\\@container[class*=profile-avatar] span.text-body").parentElement.after(container)
+    }
+    else {
+        document.querySelector("[data-testid='UserName']").after(container)
+    }
 }
 
 /**
@@ -241,9 +298,15 @@ function markTweet(userEl, user) {
 
 /** @param {HTMLElement} element */
 function findNameElement(element) {
-    if (!element || !element.dataset.testid?.startsWith("U")) return
+    if (!element
+        || (IS_NEW_APP && !element.className.startsWith("@container"))
+        || (!IS_NEW_APP && !element.dataset.testid?.startsWith("U"))
+    ) {
+        return
+    }
     // Quote tweets and maybe others do not have links on name.
     // Name span can be split by <img> when name has emotes.
+    //? querySelector("span.text-body")
     let nameEl = Array.prototype.find.call(
         element.getElementsByTagName("span"),
         el => el.textContent.startsWith("@")
@@ -259,7 +322,7 @@ function findNameElement(element) {
 function findUserFromNameContainer(element) {
     let nameEl = findNameElement(element)
     if (!nameEl) return
-    let username = nameEl.textContent.slice(1)
+    const username = nameEl.textContent.slice(1)
     let user = USER_MAP[username]
     if (!user) {
         // console.debug("Missing user ID:", username, element, nameEl)
@@ -304,21 +367,37 @@ function msgResponder(msg, _sender, answer) {
     }
 }
 
+function isObj(x) {
+    return typeof x === "object" && !Array.isArray(x)
+}
 function isObjEmpty(obj) {
-    for(const _ in obj) return false
+    for (const _ in obj) return false
     return true
 }
 
 function onLoad() {
     globalThis.addEventListener("wt-xhr", parseResponse)
+    globalThis.addEventListener("wt-fetch", parseResponse)
+    globalThis.addEventListener("wt-json-parse", parseJson)
     chrome.runtime.onMessage.addListener(msgResponder)
     window.addEventListener("DOMContentLoaded", () => {
-        let tweetObserver = new MutationObserver(checkChanges)
-        tweetObserver.observe(
-            // document.querySelector("div[aria-label='Home timeline']"),
-            document.getElementById("react-root"),
-            {childList: true, subtree: true, }
-        )
+        let root = document.body.querySelector("[id^='urt:'] > ul")
+        if (root || document.body.querySelector("[class^='@cont']")) {
+            IS_NEW_APP = true
+        }
+        else {
+            // root = document.body.querySelector("main div[aria-label$='timeline'] div[aria-label^='Timeline']")
+            root = document.getElementById("react-root")
+        }
+        if (!root && IS_NEW_APP) {
+            root = document.body.querySelector("main")
+        }
+        if (!root) {
+            console.warn("Couldn't find root.")
+            return
+        }
+        const tweetObserver = new MutationObserver(checkChanges)
+        tweetObserver.observe(root, { childList: true, subtree: true })
     })
 }
 
