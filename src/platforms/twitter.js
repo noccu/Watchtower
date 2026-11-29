@@ -119,6 +119,13 @@ async function parseJson(ev) {
             const homeRoot = data.home || data.home_timeline
             handleInstructions(homeRoot.home_timeline_urt.instructions)
         }
+        // This can be combined with tweet_result_by_rest_id, but that's included here anyway.
+        else if (data.threaded_conversation_with_injections_v2) {
+            handleInstructions(data.threaded_conversation_with_injections_v2.instructions)
+        }
+        else if (data.tweet_result_by_rest_id) {
+            mapFromTweetData(data.tweet_result_by_rest_id.result)
+        }
     }
     catch {
         console.error("Couldn't parse JSON object", data)
