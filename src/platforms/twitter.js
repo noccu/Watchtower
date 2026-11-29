@@ -297,7 +297,7 @@ function markTweet(userEl, user) {
         userEl.after(container)
     }
     else {
-        userEl.append(container)
+        userEl.firstElementChild.after(container)
     }
 }
 
