@@ -249,7 +249,7 @@ async function processProfile() {
 /** Finds usernames in tweets and sends unprocessed ones for marking. */
 async function processTweets() {
     //? Maybe try to link the tweet's rest_id from API?
-    const userElementsSel = IS_NEW_APP ? "[id^='urt:'] > ul > li .\\@container\\/post-actions" : "[data-testid='User-Name']"
+    const userElementsSel = IS_NEW_APP ? ".\\@container\\/post" : "[data-testid='User-Name']"
     for (let userEle of document.querySelectorAll(userElementsSel)) {
         if (userEle.wtChecked) continue
         userEle.wtChecked = true
